@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.12-con.1] - 2026-12-30
+
+### Security
+- Redact RTSP userinfo, stream paths (`rtspAlias` tokens), and query strings from
+  add-on logs in `discover_cameras.py` (H-4).
+- Mask `monocle_token` in the HA UI (`password` schema) and write
+  `/etc/monocle/monocle.token` and `/etc/monocle/monocle.json` atomically with
+  mode `0600` in a `0700` directory (H-4).
+- Drop unused `auth_api: true` and `hassio_api: true` permissions from
+  `config.yaml`, and strip `SUPERVISOR_TOKEN`/`HASSIO_TOKEN` before launching
+  `monocle-gateway` (M-12).
+- Restrict UniFi Protect config-entry lookup to exact UniFi Protect domains and
+  honor `verify_ssl` from the config entry (logging a warning when disabled)
+  (M-13).
+- Upgrade base image from EOL Alpine `3.20` to `3.13-alpine3.23` and verify
+  `monocle-gateway` archive SHA-256 checksums at build time (M-14).
+
+### Changed
+- `camera_filters`: UniFi Protect cameras with no matching Home Assistant camera
+  entity are now also filtered by `camera_filters` instead of bypassing it (M-13).
+- Versioning: switched to `-con.N` fork suffix (`0.1.12-con.1`) to avoid colliding
+  with upstream `0.1.13`. One-time note: because SemVer sorts `0.1.12-con.1`
+  below `0.1.12`, Home Assistant's `update.auto_monocle_update` entity stays `off`
+  on existing `0.1.12` installs (Supervisor's add-on page and `ha apps update`
+  still detect the update via `!=`; subsequent `-con.2`+ bumps trigger the
+  `update` entity normally).
+
 ## [0.1.12] - 2026-11-01
 
 ### Fixed

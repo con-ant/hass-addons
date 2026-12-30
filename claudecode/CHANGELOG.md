@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.65-con.43] - 2026-12-30
+
+### Security
+- Base image & supply-chain hardening (M-14):
+  - Bump `claudecode/build.yaml` from EOL Alpine `3.21` to `3.13-alpine3.23`.
+  - Pin `mbpoll` source build to `v1.5.6` and verify commit SHA
+    (`4e0b78ea69645e97612f0115bf2e307116628305`).
+  - Verify SHA-256 checksums for downloaded `ttyd` `1.7.7` and `ha` CLI `5.2.0`
+    binaries (`amd64` and `aarch64`).
+- CI hardening (L-12): add `permissions: contents: read` to `lint.yml`, switch
+  from `frenck/action-addon-linter` to `frenck/action-app-linter`, and pin
+  GitHub Actions in `lint.yml` and `tests.yml` to full commit SHAs.
+
 ## [1.2.65-con.42] - 2026-12-30
 
 ### Security

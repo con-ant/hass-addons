@@ -51,7 +51,7 @@ if [ "$AUTO_DISCOVER" = "true" ]; then
                 pkill -f monocle-gateway || true
                 sleep 2
                 cd /opt/monocle
-                ./monocle-gateway &
+                env -u SUPERVISOR_TOKEN -u HASSIO_TOKEN ./monocle-gateway &
                 bashio::log.info "Monocle Gateway restarted"
             else
                 bashio::log.info "No camera changes detected"
@@ -63,9 +63,9 @@ fi
 bashio::log.info "Starting Monocle Gateway..."
 bashio::log.info "Make sure port 443 is forwarded to this add-on"
 
-# Start Monocle Gateway (in foreground to keep container alive)
+# Start Monocle Gateway (in foreground to keep container alive), without HA tokens
 cd /opt/monocle
-./monocle-gateway &
+env -u SUPERVISOR_TOKEN -u HASSIO_TOKEN ./monocle-gateway &
 GATEWAY_PID=$!
 
 # Wait for gateway process

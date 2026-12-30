@@ -9,7 +9,9 @@ Supports multiple discovery methods:
 
 import json
 import os
+import secrets
 import sys
+from urllib.parse import urlsplit
 import requests
 from typing import Dict, List, Optional, Tuple
 
@@ -18,6 +20,43 @@ HA_URL = "http://supervisor/core"
 
 # HA storage paths (mapped as homeassistant_config:ro)
 HA_STORAGE_PATH = "/homeassistant/.storage"
+
+
+def redact_rtsp_url(url: str) -> str:
+    """Return scheme://host[:port]/<redacted>, stripping userinfo, path tokens, and query."""
+    try:
+        parts = urlsplit(str(url))
+        scheme = parts.scheme or "rtsp"
+        host = parts.hostname or "<unknown>"
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port else ""
+        return f"{scheme}://{host}{port}/<redacted>"
+    except ValueError:
+        return "<redacted-url>"
+
+
+def _atomic_write_secret(path: str, text: str) -> None:
+    """Create parent dir (0700) and atomically write a 0600 file without following symlinks."""
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    os.chmod(parent, 0o700)
+    tmp = f"{path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 def api_get(endpoint: str, timeout: int = 10) -> Optional[Dict]:
     """Make authenticated GET request to HA API."""
@@ -74,10 +113,10 @@ def get_go2rtc_streams() -> Dict[str, str]:
                         producers = info.get("producers", [])
                         for producer in producers:
                             if isinstance(producer, dict) and "url" in producer:
-                                url = producer["url"]
-                                if "rtsp" in url.lower():
-                                    streams[name] = url
-                                    print(f"[INFO] go2rtc stream: {name} -> {url[:50]}...")
+                                stream_url = producer["url"]
+                                if "rtsp" in stream_url.lower():
+                                    streams[name] = stream_url
+                                    print(f"[INFO] go2rtc stream: {name} -> {redact_rtsp_url(stream_url)}")
                 return streams
         except:
             pass
@@ -108,16 +147,17 @@ def get_unifi_protect_config() -> Optional[Dict]:
         print("[DEBUG] No config entries found")
         return None
 
-    # Look for UniFi Protect
-    unifi_domains = ["unifiprotect", "unifi_protect", "ubiquiti_unifi_protect"]
+    # Look for UniFi Protect (exact domain match so unrelated "*protect*" integrations are ignored)
+    unifi_domains = {"unifiprotect", "unifi_protect", "ubiquiti_unifi_protect"}
     for entry in entries:
         domain = entry.get("domain", "")
-        if domain in unifi_domains or "protect" in domain.lower():
+        if domain in unifi_domains:
             print(f"[DEBUG] Found UniFi Protect entry: domain={domain}")
             data = entry.get("data", {})
             host = data.get("host") or data.get("ip") or data.get("address")
             username = data.get("username", "")
             password = data.get("password", "")
+            verify_ssl = bool(data.get("verify_ssl", False))
             # RTSP port is 7441 for secure, 7447 for insecure
             port = 7441
             if host:
@@ -129,7 +169,8 @@ def get_unifi_protect_config() -> Optional[Dict]:
                     "host": host,
                     "port": port,
                     "username": encoded_user,
-                    "password": encoded_pass
+                    "password": encoded_pass,
+                    "verify_ssl": verify_ssl,
                 }
 
     print("[DEBUG] No UniFi Protect config entry found")
@@ -252,10 +293,12 @@ def get_unifi_rtsp_urls(stream_quality: str = "high") -> Dict[str, str]:
                         device_names[mac] = name
 
     try:
-        # SSL context (ignore cert verification like HA does)
+        # Honor verify_ssl from the UniFi Protect config entry (default false for self-signed NVR certs)
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        if not nvr_config.get("verify_ssl", False):
+            print("[WARN] UniFi Protect TLS certificate verification is disabled (verify_ssl=false in HA config)")
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
 
         cj = http.cookiejar.CookieJar()
         opener = urllib.request.build_opener(
@@ -300,7 +343,7 @@ def get_unifi_rtsp_urls(stream_quality: str = "high") -> Dict[str, str]:
                     "name": cam_name,
                     "url": rtsp_url
                 }
-                print(f"[INFO] UniFi RTSP: {cam_name} -> rtsps://{host}:{port}/{rtsp_alias}")
+                print(f"[INFO] UniFi RTSP: {cam_name} -> {redact_rtsp_url(rtsp_url)}")
             else:
                 print(f"[WARN] No rtspAlias for {cam_name} channel {target_channel}")
 
@@ -459,9 +502,14 @@ def discover_cameras(filters: List[str] = None, stream_quality: str = "high") ->
                 matched = True
                 break
 
-        # If no match found, add as new camera
+        # If no match found, apply camera_filters before adding as a new camera
         if not matched:
             new_entity_id = f"camera.unifi_{cam_name.lower().replace(' ', '_')}"
+            if filters and not any(
+                f.lower() in new_entity_id.lower() or f.lower() in cam_name.lower()
+                for f in filters
+            ):
+                continue
             discovered[new_entity_id] = {
                 "entity_id": new_entity_id,
                 "name": cam_name,
@@ -509,18 +557,14 @@ def generate_monocle_config(cameras: List[Dict]) -> Dict:
 
 
 def write_monocle_token(token: str, path: str = "/etc/monocle/monocle.token"):
-    """Write Monocle API token to file."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(token)
+    """Write Monocle API token to file (0600, atomic)."""
+    _atomic_write_secret(path, token)
     print("[INFO] Wrote Monocle token file")
 
 
 def write_monocle_config(config: Dict, path: str = "/etc/monocle/monocle.json"):
-    """Write Monocle configuration to file."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(config, f, indent=2)
+    """Write Monocle configuration to file (0600, atomic)."""
+    _atomic_write_secret(path, json.dumps(config, indent=2))
     print(f"[INFO] Wrote Monocle config with {len(config.get('cameras', []))} cameras")
 
 

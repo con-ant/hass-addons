@@ -88,14 +88,17 @@ RUN apk add --no-cache \
 # it serves comes from the ttyd-client build stage above (see --index).
 ARG BUILD_ARCH
 RUN case "${BUILD_ARCH}" in \
-        amd64) TTYD_ARCH="x86_64" ;; \
-        aarch64) TTYD_ARCH="aarch64" ;; \
-        armv7|armhf) TTYD_ARCH="armhf" ;; \
-        i386) TTYD_ARCH="i686" ;; \
-        *) TTYD_ARCH="x86_64" ;; \
+        amd64) \
+            TTYD_ARCH="x86_64" ; \
+            TTYD_SHA256="8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55" ;; \
+        aarch64) \
+            TTYD_ARCH="aarch64" ; \
+            TTYD_SHA256="b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165" ;; \
+        *) echo "Unsupported BUILD_ARCH for ttyd: ${BUILD_ARCH}" >&2; exit 1 ;; \
     esac && \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
         "https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.${TTYD_ARCH}" -o /usr/bin/ttyd && \
+    echo "${TTYD_SHA256}  /usr/bin/ttyd" | sha256sum -c - && \
     chmod +x /usr/bin/ttyd
 COPY --from=ttyd-client /ttyd/html/dist/inline.html /usr/share/ttyd/index.html
 
@@ -112,13 +115,15 @@ RUN pip3 install --no-cache-dir --break-system-packages "hass-mcp==0.6.0" pymodb
 # musllinux wheels for both arches this add-on builds.
 RUN pip3 install --no-cache-dir --break-system-packages "pyyaml>=6,<7" "jsonschema>=4.18,<5"
 
-# Install mbpoll (Modbus command line tool) from source
+# Install mbpoll (Modbus command line tool) from source (pinned to v1.5.6 commit)
+ARG MBPOLL_COMMIT=4e0b78ea69645e97612f0115bf2e307116628305
 RUN apk add --no-cache --virtual .build-deps \
     build-base \
     cmake \
     libmodbus-dev \
-    && git clone https://github.com/epsilonrt/mbpoll.git /tmp/mbpoll \
+    && git clone --depth 1 --branch v1.5.6 https://github.com/epsilonrt/mbpoll.git /tmp/mbpoll \
     && cd /tmp/mbpoll \
+    && test "$(git rev-parse HEAD)" = "${MBPOLL_COMMIT}" \
     && mkdir build && cd build \
     && cmake .. \
     && make \
@@ -146,14 +151,19 @@ RUN npm install -g --prefix=/opt/playwright-mcp @playwright/mcp && \
 # anything else skips the CLI with a warning instead of failing on a 404.
 ARG HA_CLI_VERSION=5.2.0
 RUN case "${BUILD_ARCH}" in \
-        amd64|aarch64) \
-            curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-                "https://github.com/home-assistant/cli/releases/download/${HA_CLI_VERSION}/ha_${BUILD_ARCH}" \
-                -o /usr/local/bin/ha && \
-            chmod +x /usr/local/bin/ha ;; \
-        *) \
-            echo "[WARN] Home Assistant CLI is not published for ${BUILD_ARCH}; the 'ha' command will be unavailable" ;; \
-    esac
+        amd64)   HA_CLI_SHA256="701be67aee9f1e092254097a40d006b450d1578641a262258b182237987e7479" ;; \
+        aarch64) HA_CLI_SHA256="af8c03ccddb65d223d7b7dab1570197b8a2ff8fc7139c1db054d08a91a4f8073" ;; \
+        *)       HA_CLI_SHA256="" ;; \
+    esac && \
+    if [ -n "${HA_CLI_SHA256}" ]; then \
+        curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+            "https://github.com/home-assistant/cli/releases/download/${HA_CLI_VERSION}/ha_${BUILD_ARCH}" \
+            -o /usr/local/bin/ha && \
+        echo "${HA_CLI_SHA256}  /usr/local/bin/ha" | sha256sum -c - && \
+        chmod +x /usr/local/bin/ha ; \
+    else \
+        echo "[WARN] Home Assistant CLI is not published for ${BUILD_ARCH}; the 'ha' command will be unavailable" ; \
+    fi
 
 # Install Claude Code.
 # CLAUDE_CODE_VERSION is an npm dist-tag or an exact version. The default

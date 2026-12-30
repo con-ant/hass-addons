@@ -1,5 +1,5 @@
 # The test-suite (`make test`, see the Makefile) on every pull request and on main.
-# Python 3.13 as in the add-on's base image (build.yaml: base-python:3.13-alpine3.21); gawk because the
+# Python 3.13 as in the add-on's base image (build.yaml: base-python:3.13-alpine3.23); gawk because the
 # add-on ships GNU awk and claudecode-start's Remote Control log filter uses its systime(); tmux for
 # the claude-login-url tests. Read-only:
 # nothing here can push, comment or publish. A pull request from a fork may wait for a maintainer's
@@ -28,8 +28,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
       - name: Tools the tests call

@@ -1,6 +1,6 @@
 name: Auto-Monocle
 description: Auto-discover HA cameras and expose them to Alexa via Monocle Gateway
-version: "0.1.12"
+version: "0.1.12-con.1"
 slug: auto-monocle
 url: https://github.com/con-ant/hass-addons
 arch:
@@ -10,8 +10,6 @@ init: false
 panel_icon: mdi:camera-account
 panel_title: Auto-Monocle
 homeassistant_api: true
-auth_api: true
-hassio_api: true
 map:
   - homeassistant_config:ro
 options:
@@ -21,7 +19,7 @@ options:
   stream_quality: "high"
   camera_filters: []
 schema:
-  monocle_token: str
+  monocle_token: password
   auto_discover: bool
   refresh_interval: int(60,3600)
   stream_quality: list(high|medium|low)
